@@ -1,7 +1,19 @@
+<div align="center">
+
 # 湖工大校园网助手（HBUT Campus Net）
 
-面向湖北工业大学同学的开源校园网自动登录与断线保活助手（Windows 傻瓜版）。  
-**无需安装 Python，下载双击即可使用**，平时静默驻留在右下角系统托盘，开机自动连网、掉线自动重连。
+**面向湖北工业大学同学的开源校园网自动登录与断线保活助手（Windows 傻瓜版）**  
+无需安装 Python，下载双击即可使用；平时静默驻留右下角托盘，开机自动连网、插网唤醒秒连、掉线自动保活。
+
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)
+![Version](https://img.shields.io/badge/Release-v1.2.4-6366f1?style=flat-square)
+
+<br>
+
+![湖工大校园网助手宣传预览](promo/HBUT-Campus-Net-Preview.gif)
+
+</div>
 
 ---
 

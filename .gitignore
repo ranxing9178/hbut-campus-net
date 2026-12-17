@@ -25,6 +25,11 @@ watch.lock
 pageinfo.json
 diagnose_*.txt
 
+# Promo intermediates (keep lightweight Preview.gif for README; MP4 can be attached via GitHub UI)
+promo/*.mp4
+promo/keyframes/
+*.wav
+
 # IDE / OS
 .vscode/
 .idea/
