@@ -1,0 +1,42 @@
+name: Bug 反馈 / 连接异常
+description: 登录失败、掉线未重连或软件闪退问题反馈
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先在右下角托盘右键点击 **「导出脱敏诊断信息...」**，导出的文本已自动打码密码、学号和内网 IP，可放心粘贴到下方。
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      placeholder: 例如 v1.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: network_type
+    attributes:
+      label: 网络环境
+      options:
+        - 宿舍有线网（电信 DX）
+        - 宿舍有线网（联通 LT）
+        - 宿舍有线网（移动 YD）
+        - 宿舍有线网（校园网默认）
+        - 校园 Wi-Fi
+        - 教学楼 / 实验室
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 现象描述
+      description: 发生了什么？托盘图标是什么颜色/提示？是否同时开启了 Clash / Steam++？
+    validations:
+      required: true
+  - type: textarea
+    id: diagnose
+    attributes:
+      label: 脱敏诊断报告
+      description: 请粘贴通过托盘「导出脱敏诊断信息」生成的内容（切勿粘贴明文密码）
+      render: text

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+
+# Personal data, credentials, logs, debug dumps (NEVER commit!)
+credential.bin
+config.json
+campus_login.log*
+last_portal.txt
+last_session.json
+watch.lock
+*.pcap
+*.pcapng
+*.har
+pageinfo.json
+diagnose_*.txt
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

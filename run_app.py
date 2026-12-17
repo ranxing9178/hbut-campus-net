@@ -1,0 +1,10 @@
+"""PyInstaller 打包入口脚本。"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
+from hbut_campus_net.app import main
+
+if __name__ == "__main__":
+    sys.exit(main())
