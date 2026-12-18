@@ -7,7 +7,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)
-![Version](https://img.shields.io/badge/Release-v1.2.4-6366f1?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/ranxing9178/hbut-campus-net?style=flat-square&color=6366f1&label=Release)](https://github.com/ranxing9178/hbut-campus-net/releases/latest)
 
 <br>
 
@@ -37,7 +37,7 @@
 
 ## 普通同学使用步骤（下载即用）
 
-1. 前往本仓库右侧的 **Releases** 页面，下载最新版的 `HBUT-Campus-Net.exe`。
+1. 前往 [**Releases 最新下载页**](https://github.com/ranxing9178/hbut-campus-net/releases/latest)，直接下载 `HBUT-Campus-Net.exe`。
 2. 把它放到任意固定文件夹（例如 `D:\Tools\`），**双击运行**。
    - 如遇 Windows Defender SmartScreen 提示「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」即可（开源个人项目无商业签名）。
 3. 首次运行会自动弹出设置窗口：
