@@ -39,20 +39,28 @@ SERVICE_CHOICES = {
 }
 
 
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+_kernel32.OpenProcess.restype = wt.HANDLE
+_kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+_kernel32.GetExitCodeProcess.restype = wt.BOOL
+_kernel32.CloseHandle.argtypes = [wt.HANDLE]
+_kernel32.CloseHandle.restype = wt.BOOL
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
-    kernel32 = ctypes.windll.kernel32
-    h = kernel32.OpenProcess(0x1000, False, pid)
+    h = _kernel32.OpenProcess(0x1000, False, pid)
     if not h:
         return False
     try:
         code = wt.DWORD()
-        if not kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+        if not _kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
             return False
         return code.value == 259  # STILL_ACTIVE
     finally:
-        kernel32.CloseHandle(h)
+        _kernel32.CloseHandle(h)
 
 
 def cmd_setup(cfg: dict) -> int:

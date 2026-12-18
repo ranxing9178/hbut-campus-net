@@ -100,7 +100,16 @@ def encrypt_password(
     exponent_hex: str = "10001",
     mac: str | None = None,
 ) -> str:
-    """完整复刻 encryptedPassword(password + '>' + mac)。"""
+    """完整复刻主密码加密：encryptedPassword(password + '>' + mac)。"""
     mac = mac or "111111111"
     plain = f"{password}>{mac}"
     return rsa_encrypt_raw(plain[::-1], modulus_hex, exponent_hex)
+
+
+def encrypt_operator_password(
+    operator_pwd: str,
+    modulus_hex: str,
+    exponent_hex: str = "10001",
+) -> str:
+    """复刻运营商附加密码加密：encryptedPassword(operatorPwd)，不拼接 '>mac'。"""
+    return rsa_encrypt_raw(operator_pwd[::-1], modulus_hex, exponent_hex)

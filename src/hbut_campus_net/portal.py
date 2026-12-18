@@ -15,8 +15,9 @@ import urllib.parse
 import urllib.request
 from http.cookiejar import CookieJar
 
-from .rsa_encrypt import encrypt_password
+from .rsa_encrypt import encrypt_operator_password, encrypt_password
 from .storage import (
+    atomic_write_text,
     clear_last_session,
     get_portal_cache_path,
     load_last_session,
@@ -66,7 +67,7 @@ SERVICE_OPTIONS: list[tuple[str, str]] = [
 ]
 
 # ---------------------------------------------------------------- 跨进程互斥锁
-_kernel32 = ctypes.windll.kernel32
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
 _kernel32.CreateMutexW.restype = wt.HANDLE
 _kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
@@ -109,7 +110,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 class _BindHTTPHandler(urllib.request.HTTPHandler):
-    """把 TCP 源地址绑定到指定网卡 IP（解决双网卡/双默认路由问题）。"""
+    """把 HTTP 的 TCP 源地址绑定到指定网卡 IP（解决双网卡/双默认路由问题）。"""
 
     def __init__(self, source_ip: str):
         super().__init__()
@@ -120,6 +121,20 @@ class _BindHTTPHandler(urllib.request.HTTPHandler):
             http.client.HTTPConnection, source_address=(self.source_ip, 0)
         )
         return self.do_open(factory, req)
+
+
+class _BindHTTPSHandler(urllib.request.HTTPSHandler):
+    """把 HTTPS 的 TCP 源地址绑定到指定网卡 IP。"""
+
+    def __init__(self, source_ip: str):
+        super().__init__()
+        self.source_ip = source_ip
+
+    def https_open(self, req):
+        factory = functools.partial(
+            http.client.HTTPSConnection, source_address=(self.source_ip, 0)
+        )
+        return self.do_open(factory, req, context=self._context)
 
 
 class Portal:
@@ -139,6 +154,7 @@ class Portal:
                 handlers.append(_NoRedirectHandler)
             if bind_ip:
                 handlers.append(_BindHTTPHandler(bind_ip))
+                handlers.append(_BindHTTPSHandler(bind_ip))
             return urllib.request.build_opener(*handlers)
 
         self.opener = build(follow=True)
@@ -277,7 +293,7 @@ def _local_ip(host: str) -> str | None:
 
 def _save_portal_url(url: str) -> None:
     try:
-        get_portal_cache_path().write_text(url, encoding="utf-8")
+        atomic_write_text(get_portal_cache_path(), url)
     except Exception as e:
         log.debug("缓存门户地址失败: %s", e)
 
@@ -323,6 +339,14 @@ def split_query(portal_url: str) -> tuple[str, str]:
     p = urllib.parse.urlsplit(portal_url)
     base = f"{p.scheme}://{p.netloc}"
     return base, p.query
+
+
+def extract_query_param(raw_query: str, name: str) -> str:
+    """复刻网关前端 getQueryStringByName(name)：不区分大小写取原始参数值。"""
+    if not raw_query or not name:
+        return ""
+    m = re.search(rf"(?:^|[?&]){re.escape(name)}=([^&]+)", raw_query, flags=re.I)
+    return m.group(1) if m else ""
 
 
 # ---------------------------------------------------------------- 接入服务探测
@@ -473,14 +497,15 @@ def do_login(
     exponent = info.get("publicKeyExponent") or "10001"
     log.info("网关配置: passwordEncrypt=%s, 验证码=%s", encrypt_on, bool(valid_code_url))
 
-    # 3) 密码加密
+    # 3) 密码加密（主密码按网关 pc_login_bch.js 规则拼接 '>mac'，缺失兜底 '111111111'）
+    query_mac = extract_query_param(raw_query, "mac") or None
     if encrypt_on:
         if not modulus:
             msg = "网关要求加密密码但未返回公钥"
             log.error(msg)
             return 2, msg
         try:
-            pwd_field = encrypt_password(password, modulus, exponent)
+            pwd_field = encrypt_password(password, modulus, exponent, mac=query_mac)
         except NotImplementedError as e:
             log.error("%s", e)
             return 2, str(e)
@@ -491,12 +516,12 @@ def do_login(
         pwd_encrypt_flag = "false"
         log.info("网关未启用密码加密，按明文提交")
 
-    # 4) 运营商额外密码
+    # 4) 运营商额外密码（网关前端直接 encryptedPassword(operatorPwd)，不拼 '>mac'）
     op_pwd_field = ""
     if operator_pwd:
         if encrypt_on:
             try:
-                op_pwd_field = encrypt_password(operator_pwd, modulus, exponent)
+                op_pwd_field = encrypt_operator_password(operator_pwd, modulus, exponent)
             except NotImplementedError as e:
                 log.error("运营商密码无法加密: %s", e)
                 return 2, str(e)

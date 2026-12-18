@@ -8,6 +8,7 @@ import logging
 import logging.handlers
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from . import APP_NAME
@@ -66,13 +67,42 @@ def get_session_path() -> Path:
     return get_data_dir() / "last_session.json"
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """同目录临时文件 + os.replace 原子落盘，防止断电/强退导致配置或凭据半截损坏。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fp:
+            tmp_path = fp.name
+            fp.write(data)
+            fp.flush()
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
+    atomic_write_bytes(path, text.encode(encoding))
+
+
 def save_last_session(base: str, user_index: str) -> None:
     if not base or not user_index:
         return
     try:
-        get_session_path().write_text(
+        atomic_write_text(
+            get_session_path(),
             json.dumps({"base": base, "userIndex": user_index}, ensure_ascii=False),
-            encoding="utf-8",
         )
     except Exception as e:
         log.debug("保存会话信息失败: %s", e)
@@ -137,23 +167,51 @@ class _BLOB(ctypes.Structure):
     _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
-_crypt32 = ctypes.windll.crypt32
-_kernel32 = ctypes.windll.kernel32
+_crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+_crypt32.CryptProtectData.argtypes = [
+    ctypes.POINTER(_BLOB),
+    wt.LPCWSTR,
+    ctypes.POINTER(_BLOB),
+    wt.LPVOID,
+    wt.LPVOID,
+    wt.DWORD,
+    ctypes.POINTER(_BLOB),
+]
+_crypt32.CryptProtectData.restype = wt.BOOL
+
+_crypt32.CryptUnprotectData.argtypes = [
+    ctypes.POINTER(_BLOB),
+    ctypes.POINTER(wt.LPWSTR),
+    ctypes.POINTER(_BLOB),
+    wt.LPVOID,
+    wt.LPVOID,
+    wt.DWORD,
+    ctypes.POINTER(_BLOB),
+]
+_crypt32.CryptUnprotectData.restype = wt.BOOL
+
+_kernel32.LocalFree.argtypes = [wt.HLOCAL]
+_kernel32.LocalFree.restype = wt.HLOCAL
 
 
 def _blob_to_bytes(blob: _BLOB) -> bytes:
+    if not blob.cbData or not blob.pbData:
+        return b""
     return ctypes.string_at(blob.pbData, blob.cbData)
 
 
-def _bytes_to_blob(data: bytes) -> _BLOB:
-    buf = ctypes.create_string_buffer(data, len(data))
-    return _BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+def _bytes_to_blob(data: bytes) -> tuple[_BLOB, ctypes.Array[ctypes.c_char]]:
+    buf = ctypes.create_string_buffer(data, max(1, len(data)))
+    blob = _BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    return blob, buf
 
 
 def dpapi_protect(data: bytes) -> bytes:
     """用当前用户的 Windows DPAPI 密钥加密，换机器/换用户无法解开。"""
-    blob_in = _bytes_to_blob(data)
+    blob_in, _keep_alive = _bytes_to_blob(data)
     blob_out = _BLOB()
     ok = _crypt32.CryptProtectData(
         ctypes.byref(blob_in),
@@ -165,15 +223,16 @@ def dpapi_protect(data: bytes) -> bytes:
         ctypes.byref(blob_out),
     )
     if not ok:
-        raise OSError(f"CryptProtectData 失败: {ctypes.GetLastError()}")
+        raise OSError(f"CryptProtectData 失败: {ctypes.get_last_error()}")
     try:
         return _blob_to_bytes(blob_out)
     finally:
-        _kernel32.LocalFree(blob_out.pbData)
+        if blob_out.pbData:
+            _kernel32.LocalFree(ctypes.cast(blob_out.pbData, wt.HLOCAL))
 
 
 def dpapi_unprotect(data: bytes) -> bytes:
-    blob_in = _bytes_to_blob(data)
+    blob_in, _keep_alive = _bytes_to_blob(data)
     blob_out = _BLOB()
     ok = _crypt32.CryptUnprotectData(
         ctypes.byref(blob_in),
@@ -185,11 +244,12 @@ def dpapi_unprotect(data: bytes) -> bytes:
         ctypes.byref(blob_out),
     )
     if not ok:
-        raise OSError(f"CryptUnprotectData 失败: {ctypes.GetLastError()}")
+        raise OSError(f"CryptUnprotectData 失败: {ctypes.get_last_error()}")
     try:
         return _blob_to_bytes(blob_out)
     finally:
-        _kernel32.LocalFree(blob_out.pbData)
+        if blob_out.pbData:
+            _kernel32.LocalFree(ctypes.cast(blob_out.pbData, wt.HLOCAL))
 
 
 # ---------------------------------------------------------------- 配置与凭据
@@ -209,9 +269,7 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> None:
     cfg_path = get_config_path()
-    cfg_path.write_text(
-        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    atomic_write_text(cfg_path, json.dumps(cfg, ensure_ascii=False, indent=2))
 
 
 def load_credentials() -> dict | None:
@@ -236,5 +294,5 @@ def load_credentials() -> dict | None:
 def save_credentials(cred: dict) -> None:
     payload = json.dumps(cred, ensure_ascii=False).encode("utf-8")
     cred_path = get_cred_path()
-    cred_path.write_bytes(dpapi_protect(payload))
+    atomic_write_bytes(cred_path, dpapi_protect(payload))
     log.info("凭据已加密保存: %s", cred_path)

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import time
 import tkinter as tk
 import webbrowser
 from datetime import datetime
 from tkinter import filedialog, messagebox
+from typing import Callable
 
 import pystray
 from PIL import Image, ImageDraw
@@ -61,6 +63,10 @@ class TrayApp:
         self.root = tk.Tk()
         self.root.withdraw()
 
+        self._ui_queue: queue.Queue[Callable[[], None]] = queue.Queue()
+        self._quitting = False
+        self.root.after(60, self._drain_ui_queue)
+
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._settings_dialog: SettingsDialog | None = None
@@ -99,7 +105,7 @@ class TrayApp:
             pystray.MenuItem("打开校园网门户", self._on_open_portal),
             pystray.MenuItem("注销当前登录", self._on_logout),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("修改配置...", self._on_open_settings),
+            pystray.MenuItem("修改配置...", self._on_open_settings, default=True),
             pystray.MenuItem(
                 "开机自启",
                 self._on_toggle_autostart,
@@ -112,6 +118,25 @@ class TrayApp:
             pystray.MenuItem("彻底卸载本程序...", self._on_uninstall),
             pystray.MenuItem("退出", self._on_quit),
         )
+
+    def post_ui(self, fn: Callable[[], None]) -> None:
+        """线程安全地将 UI 操作投递到 Tk 主线程执行（后台线程严禁直接调 Tcl/Tk）。"""
+        self._ui_queue.put(fn)
+
+    def _drain_ui_queue(self) -> None:
+        while True:
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception as e:
+                log.error("UI 队列执行异常: %s", e)
+            if self._quitting:
+                return
+        if not self._quitting:
+            self.root.after(60, self._drain_ui_queue)
 
     def _set_status(self, state: str, text: str) -> None:
         self._state = state
@@ -163,7 +188,7 @@ class TrayApp:
                     webbrowser.open(url)
                 else:
                     log.info("打开校园网门户提示: %s", reason.replace("\n", " "))
-                    self.root.after(0, lambda: messagebox.showinfo(APP_TITLE, reason))
+                    self.post_ui(lambda r=reason: messagebox.showinfo(APP_TITLE, r))
             except Exception as e:
                 log.error("打开校园网门户失败: %s", e)
 
@@ -187,7 +212,7 @@ class TrayApp:
                 cred = load_credentials()
                 if not cred:
                     self._set_status("online", "在线（未保存账号，无法下线）")
-                    self.root.after(0, lambda: messagebox.showinfo(APP_TITLE, msg))
+                    self.post_ui(lambda m=msg: messagebox.showinfo(APP_TITLE, m))
                     return
 
                 def _ask_logout_all():
@@ -211,11 +236,11 @@ class TrayApp:
                             self._notify(f"{msg2}。已暂停自动重连，需上网时请点击托盘「立即检测 / 登录」。")
                         else:
                             self._set_status("online", "在线（注销未成功）")
-                            self.root.after(0, lambda: messagebox.showwarning(APP_TITLE, msg2))
+                            self.post_ui(lambda m=msg2: messagebox.showwarning(APP_TITLE, m))
 
                     threading.Thread(target=_do_all, daemon=True).start()
 
-                self.root.after(0, _ask_logout_all)
+                self.post_ui(_ask_logout_all)
                 return
 
             self._set_status("online" if self._state == "online" else "portal", f"注销未完成：{msg}")
@@ -233,9 +258,10 @@ class TrayApp:
                 self.root,
                 first_run=first_run,
                 on_saved=self._on_settings_saved,
+                post_ui=self.post_ui,
             )
 
-        self.root.after(0, _show)
+        self.post_ui(_show)
 
     def _on_open_settings(self, icon, item) -> None:
         self._open_settings_dialog(first_run=False)
@@ -261,8 +287,9 @@ class TrayApp:
             self._notify("已开启开机自启" if target else "已关闭开机自启")
             self.icon.update_menu()
         except Exception as e:
-            log.error("切换开机自启失败: %s", e)
-            self.root.after(0, lambda: messagebox.showerror("错误", f"切换开机自启失败：{e}"))
+            err = str(e)
+            log.error("切换开机自启失败: %s", err)
+            self.post_ui(lambda: messagebox.showerror("错误", f"切换开机自启失败：{err}"))
 
     def _on_open_log_dir(self, icon, item) -> None:
         try:
@@ -294,7 +321,7 @@ class TrayApp:
             except Exception as e:
                 messagebox.showerror("导出失败", f"导出诊断信息失败：{e}")
 
-        self.root.after(0, _ask_and_export)
+        self.post_ui(_ask_and_export)
 
     def _on_uninstall(self, icon, item) -> None:
         def _ask_and_uninstall():
@@ -348,7 +375,7 @@ class TrayApp:
                 )
             self._on_quit()
 
-        self.root.after(0, _ask_and_uninstall)
+        self.post_ui(_ask_and_uninstall)
 
     def _on_quit(self, icon=None, item=None) -> None:
         self._stop_event.set()
@@ -361,7 +388,18 @@ class TrayApp:
             self.icon.stop()
         except Exception:
             pass
-        self.root.after(0, self.root.quit)
+
+        def _quit_tk() -> None:
+            self._quitting = True
+            try:
+                self.root.quit()
+            except Exception:
+                pass
+
+        if threading.current_thread() is threading.main_thread():
+            _quit_tk()
+        else:
+            self.post_ui(_quit_tk)
 
     def _handle_login_result(self, rc: int, msg: str, interval: int) -> None:
         """统一处理登录结果，包含假成功退避与连续 3 次熔断。"""

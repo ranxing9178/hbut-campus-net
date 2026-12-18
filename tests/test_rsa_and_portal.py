@@ -7,12 +7,45 @@ import unittest
 from pathlib import Path
 
 from hbut_campus_net.diagnose import _redact_query
-from hbut_campus_net.portal import mask_secret, service_candidates
-from hbut_campus_net.rsa_encrypt import _bi_high_index_from_hex, encrypt_password, rsa_encrypt_raw
-from hbut_campus_net.storage import dpapi_protect, dpapi_unprotect, load_credentials, save_credentials
+from hbut_campus_net.portal import extract_query_param, mask_secret, service_candidates
+from hbut_campus_net.rsa_encrypt import (
+    _bi_high_index_from_hex,
+    encrypt_operator_password,
+    encrypt_password,
+    rsa_encrypt_raw,
+)
+from hbut_campus_net.storage import (
+    atomic_write_text,
+    dpapi_protect,
+    dpapi_unprotect,
+    get_data_dir,
+    load_credentials,
+    save_config,
+    save_credentials,
+)
 
 
-class TestRSAEncrypt(unittest.TestCase):
+class IsolatedTestCase(unittest.TestCase):
+    """为每个测试分配独立的临时数据目录，绝不污染宿主机 %LOCALAPPDATA%\\HBUT-Campus-Net。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._old_dir = os.environ.get("HBUT_CAMPUS_NET_DIR")
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        os.environ["HBUT_CAMPUS_NET_DIR"] = self._tmp_dir.name
+
+    def tearDown(self) -> None:
+        try:
+            if self._old_dir is None:
+                os.environ.pop("HBUT_CAMPUS_NET_DIR", None)
+            else:
+                os.environ["HBUT_CAMPUS_NET_DIR"] = self._old_dir
+        finally:
+            self._tmp_dir.cleanup()
+        super().tearDown()
+
+
+class TestRSAEncrypt(IsolatedTestCase):
     # 使用固定合成模数测试分块与十六进制输出格式
     MODULUS = "a" * 256  # 1024-bit
 
@@ -30,8 +63,15 @@ class TestRSAEncrypt(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             rsa_encrypt_raw("中文密码", self.MODULUS, "10001")
 
+    def test_operator_password_does_not_append_mac(self):
+        op_cipher = encrypt_operator_password("OpSecret99", self.MODULUS, "10001")
+        expected = rsa_encrypt_raw("OpSecret99"[::-1], self.MODULUS, "10001")
+        main_cipher = encrypt_password("OpSecret99", self.MODULUS, "10001")
+        self.assertEqual(op_cipher, expected)
+        self.assertNotEqual(op_cipher, main_cipher)
 
-class TestPortalHelpers(unittest.TestCase):
+
+class TestPortalHelpers(IsolatedTestCase):
     def test_service_candidates_order(self):
         cfg = {"service": "DX"}
         svc_list = [{"serviceName": "default"}, {"serviceName": "LT"}, {"serviceName": "YD"}]
@@ -56,26 +96,25 @@ class TestPortalHelpers(unittest.TestCase):
     def test_redact_query(self):
         from hbut_campus_net.diagnose import _redact_log_line
 
-        q = "wlanuserip=10.12.34.56&wlanacname=HBUT&wlanparameter=9c-c7-d3-0a-69-1e&mac=aa-bb-cc"
+        q = "wlanuserip=198.51.100.25&wlanacname=HBUT&wlanparameter=aa-bb-cc-dd-ee-ff&mac=11-22-33"
         r = _redact_query(q)
-        self.assertNotIn("10.12.34.56", r)
-        self.assertNotIn("9c-c7-d3-0a-69-1e", r)
-        self.assertNotIn("aa-bb-cc", r)
+        self.assertNotIn("198.51.100.25", r)
+        self.assertNotIn("aa-bb-cc-dd-ee-ff", r)
+        self.assertNotIn("11-22-33", r)
         self.assertIn("wlanacname=HBUT", r)
 
-        line = r"2026-12-17 [INFO] 保存: C:\Users\alice\AppData\Local\HBUT-Campus-Net\config.json wlanparameter=9c-c7-d3-0a-69-1e"
+        line = r"2026-12-17 [INFO] 保存: C:\Users\alice\AppData\Local\HBUT-Campus-Net\config.json wlanparameter=aa-bb-cc-dd-ee-ff"
         redacted = _redact_log_line(line)
         self.assertNotIn("alice", redacted)
-        self.assertNotIn("9c-c7-d3-0a-69-1e", redacted)
+        self.assertNotIn("aa-bb-cc-dd-ee-ff", redacted)
         self.assertIn(r"C:\Users\<USER>", redacted)
 
 
-class TestDPAPIStorage(unittest.TestCase):
-    def test_dpapi_roundtrip(self):
-        secret = b"hello-hbut-campus-net"
-        enc = dpapi_protect(secret)
-        self.assertNotEqual(enc, secret)
-        self.assertEqual(dpapi_unprotect(enc), secret)
+class TestDPAPIStorage(IsolatedTestCase):
+    def test_dpapi_roundtrip_including_empty(self):
+        for secret in (b"hello-hbut-campus-net", b""):
+            enc = dpapi_protect(secret)
+            self.assertEqual(dpapi_unprotect(enc), secret)
 
     def test_credentials_save_and_load_isolated(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -100,7 +139,17 @@ class TestDPAPIStorage(unittest.TestCase):
                     os.environ["HBUT_CAMPUS_NET_DIR"] = old
 
 
-class TestTrayMenuSignatures(unittest.TestCase):
+    def test_atomic_write_leaves_no_temp_files(self):
+        target = get_data_dir() / "atomic_check.txt"
+        atomic_write_text(target, "first")
+        atomic_write_text(target, "second")
+        save_config({"service": "DX", "check_interval": 180})
+        self.assertEqual(target.read_text(encoding="utf-8"), "second")
+        leftovers = list(get_data_dir().glob("*.tmp"))
+        self.assertEqual(leftovers, [])
+
+
+class TestTrayMenuSignatures(IsolatedTestCase):
     def test_tray_menu_builds_without_signature_error(self):
         from hbut_campus_net.gui.tray import TrayApp
 
@@ -378,10 +427,12 @@ class TestTrayMenuSignatures(unittest.TestCase):
     def test_netinfo_virtual_filter_and_ip_extract(self):
         from hbut_campus_net.netinfo import extract_ip_from_choice, is_virtual_adapter
 
-        self.assertTrue(is_virtual_adapter("Clash", "Meta Wintun"))
+        self.assertTrue(is_virtual_adapter("Clash", "Clash Meta Wintun"))
+        self.assertTrue(is_virtual_adapter("MetaCubeX Tunnel", ""))
         self.assertTrue(is_virtual_adapter("VMware Network Adapter VMnet8", ""))
         self.assertFalse(is_virtual_adapter("以太网", "Realtek Gaming 2.5GbE Family Controller"))
-        self.assertEqual(extract_ip_from_choice("以太网 (10.9.22.83)"), "10.9.22.83")
+        self.assertFalse(is_virtual_adapter("以太网 2", "Broadcom NetXtreme Meta Gigabit Adapter"))
+        self.assertEqual(extract_ip_from_choice("以太网 (198.51.100.10)"), "198.51.100.10")
         self.assertEqual(extract_ip_from_choice("不绑定（自动选择）"), "")
 
     def test_tray_wifi_polite_grace_and_no_steal(self):
@@ -516,6 +567,83 @@ class TestTrayMenuSignatures(unittest.TestCase):
                 self.assertFalse(fake_dir.exists())
                 mock_spawn.assert_not_called()
                 self.assertTrue(any("开机自启" in n for n in notes))
+
+    def test_login_extracts_query_mac_and_separates_operator_pwd_encryption(self):
+        import urllib.parse
+        from unittest.mock import patch
+
+        from hbut_campus_net import portal as p
+
+        modulus = "a" * 256
+        submitted_bodies: list[str] = []
+
+        class FakePortal:
+            def request(self, url, data=None, referer=None, follow_redirect=True, extra_headers=None):
+                if "index.jsp" in url:
+                    return 200, {}, b"<html></html>"
+                if "method=pageInfo" in url:
+                    body = f'{{"passwordEncrypt":"true","publicKeyModulus":"{modulus}","publicKeyExponent":"10001","validCodeUrl":""}}'
+                    return 200, {}, body.encode("utf-8")
+                if "method=getServices" in url:
+                    return 200, {}, b'{"defaultService":"","serviceJson":[]}'
+                if "method=login" in url:
+                    submitted_bodies.append(data.decode("utf-8"))
+                    return 200, {}, b'{"result":"success","userIndex":"u1"}'
+                return 200, {}, b"{}"
+
+        self.assertEqual(extract_query_param("wlanuserip=10.0.0.1&MAC=aabbcc112233&t=1", "mac"), "aabbcc112233")
+        self.assertEqual(extract_query_param("wlanuserip=10.0.0.1", "mac"), "")
+
+        with patch.object(p, "wait_online", return_value=(True, None)):
+            rc, _ = p.do_login(
+                FakePortal(),
+                {"service": "LT"},
+                {
+                    "username": "2023000001",
+                    "password": "MainPass!",
+                    "operatorUserId": "op_user",
+                    "operatorPwd": "OpPass!",
+                },
+                portal_url="http://172.16.54.18/eportal/index.jsp?wlanuserip=10.0.0.1&mac=aabbcc112233",
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(submitted_bodies), 1)
+        params = dict(item.split("=", 1) for item in submitted_bodies[0].split("&"))
+        decoded_pwd = urllib.parse.unquote(urllib.parse.unquote(params["password"]))
+        decoded_op = urllib.parse.unquote(urllib.parse.unquote(params["operatorPwd"]))
+        self.assertEqual(decoded_pwd, encrypt_password("MainPass!", modulus, "10001", mac="aabbcc112233"))
+        self.assertEqual(decoded_op, encrypt_operator_password("OpPass!", modulus, "10001"))
+
+    def test_bind_ip_registers_both_http_and_https_handlers(self):
+        from hbut_campus_net.portal import Portal, _BindHTTPHandler, _BindHTTPSHandler
+
+        p = Portal({"bind_ip": "10.0.0.2"})
+        for opener in (p.opener, p.probe_opener):
+            self.assertTrue(any(isinstance(h, _BindHTTPHandler) for h in opener.handlers))
+            self.assertTrue(any(isinstance(h, _BindHTTPSHandler) for h in opener.handlers))
+
+    def test_no_pep701_backslash_inside_fstring_expressions(self):
+        import ast
+
+        repo_root = Path(__file__).resolve().parents[1]
+        py_files = (
+            list((repo_root / "src").rglob("*.py"))
+            + list((repo_root / "tests").rglob("*.py"))
+            + list((repo_root / "scripts").rglob("*.py"))
+            + [repo_root / "run_app.py"]
+        )
+        offenders: list[str] = []
+        for path in py_files:
+            if not path.exists():
+                continue
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FormattedValue):
+                    seg = ast.get_source_segment(source, node.value) or ""
+                    if "\\" in seg:
+                        offenders.append(f"{path.name}:{node.lineno}: {seg}")
+        self.assertEqual(offenders, [], f"发现不兼容 Python 3.10/3.11 的 f-string 反斜杠表达式: {offenders}")
 
 
 if __name__ == "__main__":

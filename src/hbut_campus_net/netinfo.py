@@ -13,7 +13,8 @@ _VIRTUAL_KEYWORDS = (
     "mihomo",
     "wintun",
     "sing-box",
-    "meta",
+    "clash meta",
+    "metacubex",
     "vmware",
     "virtualbox",
     "vethernet",
@@ -37,7 +38,7 @@ def is_virtual_adapter(name: str, desc: str = "") -> bool:
 
 
 def extract_ip_from_choice(text: str) -> str:
-    """从下拉框文本（如 '以太网 (10.9.22.83)' 或纯 '10.9.22.83'）提取 IPv4。"""
+    """从下拉框文本（如 '以太网 (198.51.100.10)' 或纯 '198.51.100.10'）提取 IPv4。"""
     s = (text or "").strip()
     if not s or s.startswith("不绑定"):
         return ""

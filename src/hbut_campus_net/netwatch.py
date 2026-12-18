@@ -12,8 +12,8 @@ from typing import Callable
 
 from .storage import log
 
-_iphlpapi = ctypes.windll.iphlpapi
-_kernel32 = ctypes.windll.kernel32
+_iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 _WAIT_OBJECT_0 = 0x00000000
 _WAIT_TIMEOUT = 0x00000102
@@ -28,6 +28,24 @@ class _OVERLAPPED(ctypes.Structure):
         ("OffsetHigh", wt.DWORD),
         ("hEvent", wt.HANDLE),
     ]
+
+
+_kernel32.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+_kernel32.CreateEventW.restype = wt.HANDLE
+_kernel32.ResetEvent.argtypes = [wt.HANDLE]
+_kernel32.ResetEvent.restype = wt.BOOL
+_kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+_kernel32.WaitForSingleObject.restype = wt.DWORD
+_kernel32.CloseHandle.argtypes = [wt.HANDLE]
+_kernel32.CloseHandle.restype = wt.BOOL
+
+_iphlpapi.NotifyAddrChange.argtypes = [
+    ctypes.POINTER(wt.HANDLE),
+    ctypes.POINTER(_OVERLAPPED),
+]
+_iphlpapi.NotifyAddrChange.restype = wt.DWORD
+_iphlpapi.CancelIPChangeNotify.argtypes = [ctypes.POINTER(_OVERLAPPED)]
+_iphlpapi.CancelIPChangeNotify.restype = wt.BOOL
 
 
 class NetworkChangeWatcher:
@@ -96,20 +114,30 @@ class NetworkChangeWatcher:
                         break
                     continue
 
-                # 用 1 秒超时轮询等待，确保 stop() 能及时退出
-                while not self._stop.is_set():
-                    wait_res = _kernel32.WaitForSingleObject(h_event, 1000)
-                    if wait_res == _WAIT_OBJECT_0:
+                io_pending = rc == _ERROR_IO_PENDING
+                try:
+                    if rc == 0:
                         self._schedule_callback()
-                        break
-                    if wait_res != _WAIT_TIMEOUT:
-                        break
+                        continue
+
+                    # 用 1 秒超时轮询等待，确保 stop() 能及时退出
+                    while not self._stop.is_set():
+                        wait_res = _kernel32.WaitForSingleObject(h_event, 1000)
+                        if wait_res == _WAIT_OBJECT_0:
+                            io_pending = False
+                            self._schedule_callback()
+                            break
+                        if wait_res != _WAIT_TIMEOUT:
+                            break
+                finally:
+                    # 必须在 ov 离开作用域或 h_event 关闭前撤销仍挂起的内核异步请求，防止悬垂指针写坏内存
+                    if io_pending:
+                        try:
+                            _iphlpapi.CancelIPChangeNotify(ctypes.byref(ov))
+                        except Exception:
+                            pass
 
                 if self._stop.is_set():
-                    try:
-                        _iphlpapi.CancelIPChangeNotify(ctypes.byref(ov))
-                    except Exception:
-                        pass
                     break
         except Exception as e:
             log.warning("网络变化监听异常退出（保活仍继续）: %s", e)

@@ -2,4 +2,4 @@
 
 APP_NAME = "HBUT-Campus-Net"
 APP_TITLE = "湖工大校园网助手"
-__version__ = "1.2.4"
+__version__ = "1.2.5"

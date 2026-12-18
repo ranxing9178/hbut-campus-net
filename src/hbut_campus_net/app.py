@@ -10,6 +10,19 @@ from .storage import log, setup_logging
 
 _TRAY_MUTEX_NAME = "Local\\HBUTCampusNetTrayMutex"
 _ERROR_ALREADY_EXISTS = 183
+_ATTACH_PARENT_PROCESS = 0xFFFFFFFF
+
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32.AttachConsole.argtypes = [wt.DWORD]
+_kernel32.AttachConsole.restype = wt.BOOL
+_kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
+_kernel32.CreateMutexW.restype = wt.HANDLE
+_kernel32.CloseHandle.argtypes = [wt.HANDLE]
+_kernel32.CloseHandle.restype = wt.BOOL
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
+_user32.MessageBoxW.restype = ctypes.c_int
 
 
 def _enable_dpi_awareness() -> None:
@@ -17,7 +30,7 @@ def _enable_dpi_awareness() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            _user32.SetProcessDPIAware()
         except Exception:
             pass
 
@@ -27,8 +40,7 @@ def _attach_parent_console_if_needed() -> None:
     if sys.stdout is not None:
         return
     try:
-        kernel32 = ctypes.windll.kernel32
-        if kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+        if _kernel32.AttachConsole(_ATTACH_PARENT_PROCESS):
             sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace")
             sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace")
             sys.stdin = open("CONIN$", "r", encoding="utf-8", errors="replace")
@@ -37,12 +49,11 @@ def _attach_parent_console_if_needed() -> None:
 
 
 def _acquire_single_instance_mutex():
-    kernel32 = ctypes.windll.kernel32
-    kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
-    kernel32.CreateMutexW.restype = wt.HANDLE
-    handle = kernel32.CreateMutexW(None, False, _TRAY_MUTEX_NAME)
-    if handle and kernel32.GetLastError() == _ERROR_ALREADY_EXISTS:
-        kernel32.CloseHandle(handle)
+    ctypes.set_last_error(0)
+    handle = _kernel32.CreateMutexW(None, False, _TRAY_MUTEX_NAME)
+    err = ctypes.get_last_error()
+    if handle and err == _ERROR_ALREADY_EXISTS:
+        _kernel32.CloseHandle(handle)
         return None
     return handle
 
@@ -61,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
 
     mutex_handle = _acquire_single_instance_mutex()
     if mutex_handle is None:
-        ctypes.windll.user32.MessageBoxW(
+        _user32.MessageBoxW(
             None,
             f"{APP_TITLE} 已在右下角系统托盘运行中，无需重复打开。",
             APP_TITLE,
@@ -75,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return TrayApp().run()
     finally:
-        ctypes.windll.kernel32.CloseHandle(mutex_handle)
+        if mutex_handle:
+            _kernel32.CloseHandle(mutex_handle)
 
 
 if __name__ == "__main__":

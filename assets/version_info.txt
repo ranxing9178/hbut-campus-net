@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 2, 4, 0),
-    prodvers=(1, 2, 4, 0),
+    filevers=(1, 2, 5, 0),
+    prodvers=(1, 2, 5, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,12 +18,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'HBUT Campus Net Contributors'),
             StringStruct('FileDescription', '湖工大校园网助手 (HBUT Campus Net)'),
-            StringStruct('FileVersion', '1.2.4.0'),
+            StringStruct('FileVersion', '1.2.5.0'),
             StringStruct('InternalName', 'HBUT-Campus-Net'),
             StringStruct('LegalCopyright', 'MIT License'),
             StringStruct('OriginalFilename', 'HBUT-Campus-Net.exe'),
             StringStruct('ProductName', '湖工大校园网助手'),
-            StringStruct('ProductVersion', '1.2.4'),
+            StringStruct('ProductVersion', '1.2.5'),
           ]
         )
       ]

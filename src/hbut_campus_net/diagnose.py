@@ -57,7 +57,8 @@ def generate_diagnose_report(cfg: dict, redact: bool = False) -> tuple[int, str]
 
     cfg_path = get_config_path()
     cred_path = get_cred_path()
-    lines.append(f"数据目录     : {get_data_dir() if not redact else '<LOCALAPPDATA>\\' + APP_NAME}")
+    shown_data_dir = f"<LOCALAPPDATA>\\{APP_NAME}" if redact else str(get_data_dir())
+    lines.append(f"数据目录     : {shown_data_dir}")
     lines.append(f"配置文件     : 存在={cfg_path.exists()}")
     lines.append(f"凭据文件     : 存在={cred_path.exists()}")
 

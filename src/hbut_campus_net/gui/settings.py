@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import queue
 import subprocess
 import sys
 import threading
@@ -66,6 +67,7 @@ class SettingsDialog:
         parent: tk.Tk,
         first_run: bool = False,
         on_saved: Callable[[bool], None] | None = None,
+        post_ui: Callable[[Callable[[], None]], None] | None = None,
     ):
         self.parent = parent
         self.first_run = first_run
@@ -74,6 +76,12 @@ class SettingsDialog:
         self._adv_visible = False
 
         self.win = tk.Toplevel(parent)
+        if post_ui is not None:
+            self._post_ui = post_ui
+        else:
+            self._local_queue: queue.Queue[Callable[[], None]] = queue.Queue()
+            self._post_ui = self._local_queue.put
+            self.win.after(60, self._drain_local_queue)
         self.win.title(f"{APP_TITLE} v{__version__} - {'首次配置' if first_run else '设置'}")
         self.win.resizable(False, False)
         self.win.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -86,6 +94,21 @@ class SettingsDialog:
         self._center_window()
         self.win.lift()
         self.win.focus_force()
+
+    def _drain_local_queue(self) -> None:
+        if not self.win.winfo_exists():
+            return
+        while True:
+            try:
+                fn = self._local_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception as e:
+                log.error("设置窗口 UI 回调异常: %s", e)
+        if self.win.winfo_exists():
+            self.win.after(60, self._drain_local_queue)
 
     def _build_ui(self) -> None:
         pad = {"padx": 12, "pady": 6}
@@ -325,7 +348,7 @@ class SettingsDialog:
                 else:
                     messagebox.showwarning("未生效", msg, parent=self.win)
 
-            self.parent.after(0, done)
+            self._post_ui(done)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -416,7 +439,7 @@ class SettingsDialog:
                     bind_values.append(cur_bind)
             self.cmb_bind_ip.configure(values=bind_values)
 
-        self.parent.after(0, _update)
+        self._post_ui(_update)
 
     def _on_save_only(self) -> None:
         data = self._collect_and_validate()
@@ -492,7 +515,7 @@ class SettingsDialog:
                 self.lbl_status.config(foreground="#dc2626")
                 self.var_status.set(msg)
 
-        self.parent.after(0, ui_update)
+        self._post_ui(ui_update)
 
     def _on_close(self) -> None:
         if not self._testing:
